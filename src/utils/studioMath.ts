@@ -433,3 +433,124 @@ export function moveLayersByDelta(
     target.has(l.id) && !l.locked ? { ...l, x: Math.round(l.x + dx), y: Math.round(l.y + dy) } : l
   );
 }
+
+/**
+ * Allows only safe image URLs/data URIs (blocking javascript:, vbscript:, data:text/html, etc.).
+ */
+export function sanitizeMediaSrc(src: unknown): string | undefined {
+  if (typeof src !== 'string') return undefined;
+  const trimmed = src.trim();
+  if (!trimmed) return undefined;
+  if (/^data:image\/(png|jpeg|jpg|webp|gif|bmp|avif|svg\+xml)(;|,)/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return trimmed;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+function sanitizeLayerArray(rawLayers: unknown, lang: Language = 'ar'): Layer[] {
+  if (!Array.isArray(rawLayers)) return [];
+  const clean: Layer[] = [];
+  for (let i = 0; i < rawLayers.length; i++) {
+    const item = rawLayers[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const rec = item as Record<string, unknown>;
+    const safeType = typeof rec.type === 'string' ? (rec.type as LayerType) : 'card';
+    const safeId = typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim() : `layer_${i + 1}`;
+    const base = createLayer(safeId, safeType, {}, lang);
+    const merged: Layer = {
+      ...base,
+      ...(Object.fromEntries(
+        Object.entries(rec).filter(([k]) => k !== '__proto__' && k !== 'constructor' && k !== 'prototype')
+      ) as Partial<Layer>),
+      id: safeId,
+      type: safeType,
+    };
+    if (safeType === 'image' || rec.src !== undefined) {
+      merged.src = sanitizeMediaSrc(rec.src);
+    }
+    clean.push(merged);
+  }
+  return clean;
+}
+
+/**
+ * Validates and sanitizes an untrusted JSON project object before loading it into studio state.
+ */
+export function sanitizeImportedProjectState(raw: unknown, lang: Language = 'ar'): StudioState {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('Invalid project file');
+  }
+  const obj = raw as Record<string, unknown>;
+  if (!Array.isArray(obj.layers)) {
+    throw new Error('Invalid project layers');
+  }
+  const base = defaultState();
+  const safeCanvasW =
+    typeof obj.canvasW === 'number' && Number.isFinite(obj.canvasW)
+      ? Math.max(120, Math.min(8000, Math.round(obj.canvasW)))
+      : base.canvasW;
+  const safeCanvasH =
+    typeof obj.canvasH === 'number' && Number.isFinite(obj.canvasH)
+      ? Math.max(120, Math.min(8000, Math.round(obj.canvasH)))
+      : base.canvasH;
+
+  const cleanLayers = sanitizeLayerArray(obj.layers, lang);
+  const rawPages = Array.isArray(obj.pages) ? obj.pages : [];
+  const cleanPages: PageSnapshot[] = rawPages
+    .filter((p): p is Record<string, unknown> => !!p && typeof p === 'object' && !Array.isArray(p))
+    .map((p) => ({
+      layers: sanitizeLayerArray(p.layers, lang),
+      bgMode: p.bgMode === 'solid' || p.bgMode === 'linear' || p.bgMode === 'radial' ? p.bgMode : base.bgMode,
+      bgTransparent: Boolean(p.bgTransparent),
+      bgSolid: typeof p.bgSolid === 'string' ? p.bgSolid : base.bgSolid,
+      bgAngle: typeof p.bgAngle === 'number' && Number.isFinite(p.bgAngle) ? p.bgAngle : base.bgAngle,
+      bgC1: typeof p.bgC1 === 'string' ? p.bgC1 : base.bgC1,
+      bgC2: typeof p.bgC2 === 'string' ? p.bgC2 : base.bgC2,
+      bgC3: typeof p.bgC3 === 'string' ? p.bgC3 : base.bgC3,
+      bgUseC3: typeof p.bgUseC3 === 'boolean' ? p.bgUseC3 : base.bgUseC3,
+      bgNoise: typeof p.bgNoise === 'number' && Number.isFinite(p.bgNoise) ? p.bgNoise : base.bgNoise,
+    }));
+
+  const hydrated: StudioState = {
+    ...base,
+    layers: cleanLayers,
+    selectedId: typeof obj.selectedId === 'string' ? obj.selectedId : null,
+    nextId:
+      typeof obj.nextId === 'number' && Number.isFinite(obj.nextId) && obj.nextId > 0
+        ? Math.round(obj.nextId)
+        : cleanLayers.length + 1,
+    canvasW: safeCanvasW,
+    canvasH: safeCanvasH,
+    bgMode: obj.bgMode === 'solid' || obj.bgMode === 'linear' || obj.bgMode === 'radial' ? obj.bgMode : base.bgMode,
+    bgTransparent: Boolean(obj.bgTransparent),
+    bgSolid: typeof obj.bgSolid === 'string' ? obj.bgSolid : base.bgSolid,
+    bgAngle: typeof obj.bgAngle === 'number' && Number.isFinite(obj.bgAngle) ? obj.bgAngle : base.bgAngle,
+    bgC1: typeof obj.bgC1 === 'string' ? obj.bgC1 : base.bgC1,
+    bgC2: typeof obj.bgC2 === 'string' ? obj.bgC2 : base.bgC2,
+    bgC3: typeof obj.bgC3 === 'string' ? obj.bgC3 : base.bgC3,
+    bgUseC3: typeof obj.bgUseC3 === 'boolean' ? obj.bgUseC3 : base.bgUseC3,
+    bgNoise: typeof obj.bgNoise === 'number' && Number.isFinite(obj.bgNoise) ? obj.bgNoise : base.bgNoise,
+    pages: cleanPages,
+    activePageIdx: 0,
+  };
+
+  if (hydrated.pages.length === 0) {
+    hydrated.pages = [snapshotFromState(hydrated)];
+  }
+  const rawIdx = typeof obj.activePageIdx === 'number' && Number.isFinite(obj.activePageIdx) ? Math.round(obj.activePageIdx) : 0;
+  hydrated.activePageIdx = Math.max(0, Math.min(hydrated.pages.length - 1, rawIdx));
+
+  return hydrated;
+}
+

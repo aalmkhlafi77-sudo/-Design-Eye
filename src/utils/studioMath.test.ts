@@ -14,6 +14,8 @@ import {
   hexToRgba,
   moveLayersByDelta,
   resizeLayerDims,
+  sanitizeImportedProjectState,
+  sanitizeMediaSrc,
   scaleCanvasPreset,
   scaleCustomCanvasDims,
   seedDefaultState,
@@ -162,3 +164,30 @@ test('layer grouping, expansion, ungrouping, and batch movement behave consisten
   assert.equal(ungrouped[0].groupId, undefined);
   assert.equal(ungrouped[1].groupId, undefined);
 });
+
+test('sanitizeMediaSrc and sanitizeImportedProjectState block unsafe URLs and bound canvas geometry', () => {
+  assert.equal(sanitizeMediaSrc('javascript:alert(1)'), undefined);
+  assert.equal(sanitizeMediaSrc('data:text/html,<script>alert(1)</script>'), undefined);
+  assert.equal(sanitizeMediaSrc('data:image/png;base64,iVBOR'), 'data:image/png;base64,iVBOR');
+  assert.equal(sanitizeMediaSrc('/brand/logo-mark.png'), '/brand/logo-mark.png');
+  assert.equal(sanitizeMediaSrc('https://example.com/img.png'), 'https://example.com/img.png');
+
+  const maliciousJson = JSON.parse(
+    JSON.stringify({
+      canvasW: 999999,
+      canvasH: -50,
+      activePageIdx: 99,
+      layers: [
+        { id: 'l1', type: 'image', src: 'javascript:alert(1)' },
+        { id: 'l2', type: 'image', src: 'data:image/png;base64,AAA' },
+      ],
+    })
+  );
+  const sanitized = sanitizeImportedProjectState(maliciousJson);
+  assert.equal(sanitized.canvasW, 8000);
+  assert.equal(sanitized.canvasH, 120);
+  assert.equal(sanitized.activePageIdx, 0);
+  assert.equal(sanitized.layers[0].src, undefined);
+  assert.equal(sanitized.layers[1].src, 'data:image/png;base64,AAA');
+});
+

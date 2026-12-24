@@ -40,6 +40,7 @@ import {
   defaultState,
   expandGroupSelection,
   groupLayersByIds,
+  sanitizeImportedProjectState,
   scaleCanvasPreset,
   scaleCustomCanvasDims,
   seedDefaultState,
@@ -153,12 +154,7 @@ export default function App() {
       let loaded = seedDefaultState(lang);
       if (saved) {
         try {
-          const parsed = JSON.parse(saved) as Partial<StudioState>;
-          loaded = { ...defaultState(), ...parsed };
-          if (!Array.isArray(loaded.pages) || loaded.pages.length === 0) {
-            loaded.pages = [snapshotFromState(loaded)];
-            loaded.activePageIdx = 0;
-          }
+          loaded = sanitizeImportedProjectState(JSON.parse(saved), lang);
         } catch {
           loaded = seedDefaultState(lang);
         }
@@ -960,10 +956,12 @@ export default function App() {
 
   const handleSaveJSON = () => {
     const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.download = 'glass-studio-project.json';
-    a.href = URL.createObjectURL(blob);
+    a.href = url;
     a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     showToast(t('saveBtn', lang));
   };
 
@@ -973,17 +971,10 @@ export default function App() {
     const reader = new FileReader();
     reader.onload = (ev) => {
       try {
-        const parsed = JSON.parse(String(ev.target?.result)) as StudioState;
-        if (!Array.isArray(parsed.layers)) throw new Error('Invalid');
-        const hydrated: StudioState = {
-          ...defaultState(),
-          ...parsed,
-          pages:
-            Array.isArray(parsed.pages) && parsed.pages.length > 0
-              ? parsed.pages
-              : [snapshotFromState({ ...defaultState(), ...parsed })],
-        };
+        const hydrated = sanitizeImportedProjectState(JSON.parse(String(ev.target?.result)), lang);
         setSelectedIds([]);
+        setCanvasPreset(`${hydrated.canvasW}x${hydrated.canvasH}`);
+        fitCanvasZoom(hydrated.canvasW, hydrated.canvasH);
         commitState(() => hydrated);
         showToast(t('openBtn', lang));
       } catch {
@@ -1050,20 +1041,17 @@ export default function App() {
   };
 
   const handleLoadSavedProject = (record: SavedProjectRecord) => {
-    const hydrated: StudioState = {
-      ...defaultState(),
-      ...record.state,
-      pages:
-        Array.isArray(record.state.pages) && record.state.pages.length > 0
-          ? record.state.pages
-          : [snapshotFromState({ ...defaultState(), ...record.state })],
-    };
-    setSelectedIds([]);
-    setCanvasPreset(`${hydrated.canvasW}x${hydrated.canvasH}`);
-    fitCanvasZoom(hydrated.canvasW, hydrated.canvasH);
-    commitState(() => hydrated);
-    setProjectsOpen(false);
-    showToast(t('toastProjectLoaded', lang));
+    try {
+      const hydrated = sanitizeImportedProjectState(record.state, lang);
+      setSelectedIds([]);
+      setCanvasPreset(`${hydrated.canvasW}x${hydrated.canvasH}`);
+      fitCanvasZoom(hydrated.canvasW, hydrated.canvasH);
+      commitState(() => hydrated);
+      setProjectsOpen(false);
+      showToast(t('toastProjectLoaded', lang));
+    } catch {
+      showToast(t('toastInvalidProject', lang));
+    }
   };
 
   const handleDeleteSavedProject = async (id: string) => {
