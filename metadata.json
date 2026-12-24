@@ -1,0 +1,6 @@
+{
+  "name": "استوديو زجاج للصور Pro | Glass Photo Studio Pro",
+  "description": "محرر وتصميم صور وبطاقات ومنيو احترافي بلمسة زجاجية سائلة",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
